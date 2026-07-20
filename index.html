@@ -168,6 +168,28 @@
     .word-item small{color:var(--muted)}
     .badge{font-size:12px;border-radius:999px;padding:5px 8px;background:#fff0f2;color:var(--danger)}
     .toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+    .manage-card{
+      margin:16px 0 18px;padding:18px;border:1px solid var(--line);border-radius:20px;
+      background:#fafbff
+    }
+    .manage-card h4{margin:0 0 5px;font-size:17px}
+    .manage-note{margin:0 0 14px;color:var(--muted);font-size:13px;line-height:1.6}
+    .form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+    .field{display:flex;flex-direction:column;gap:6px}
+    .field.full{grid-column:1/-1}
+    .field label{font-size:13px;font-weight:700;color:var(--muted)}
+    .field input{
+      width:100%;border:1px solid var(--line);background:#fff;border-radius:14px;
+      padding:11px 12px;outline:none;color:var(--ink)
+    }
+    .field input:focus{border-color:var(--primary);box-shadow:0 0 0 3px rgba(91,103,241,.1)}
+    .word-main{min-width:0;flex:1}
+    .word-side{display:flex;align-items:center;gap:10px;flex-shrink:0}
+    .delete-word{
+      border:0;background:#fff0f2;color:var(--danger);border-radius:10px;padding:7px 9px;
+      font-size:12px;font-weight:700
+    }
+    .delete-word:hover{background:#ffe3e7}
     .select{
       border:1px solid var(--line);background:#fff;border-radius:14px;padding:10px 12px;color:var(--ink)
     }
@@ -185,6 +207,8 @@
       .options{grid-template-columns:1fr}
       .report{grid-template-columns:1fr}
       .word-list{grid-template-columns:1fr}
+      .form-grid{grid-template-columns:1fr}
+      .field.full{grid-column:auto}
       .word{font-size:42px}
       .topbar{align-items:flex-start}
       .pill{font-size:12px;padding:7px 10px}
@@ -274,8 +298,38 @@
             <h3>本单元词汇</h3>
             <div class="section-sub" id="unitInfo"></div>
           </div>
-          <button class="btn btn-soft" onclick="resetProgress()">重置学习记录</button>
+          <div class="toolbar">
+            <button class="btn btn-soft" onclick="resetProgress()">重置学习记录</button>
+            <button class="btn btn-danger" onclick="restoreDefaultVocabulary()">恢复默认词库</button>
+          </div>
         </div>
+
+        <form class="manage-card" id="wordForm" onsubmit="addWord(event)">
+          <h4>新增单词</h4>
+          <p class="manage-note">单词会添加到当前选中的单元。例句建议使用 <b>____</b> 表示填空位置；修改结果保存在当前浏览器。</p>
+          <div class="form-grid">
+            <div class="field">
+              <label for="wordInput">英文单词 *</label>
+              <input id="wordInput" required maxlength="40" placeholder="例如：library" />
+            </div>
+            <div class="field">
+              <label for="meaningInput">中文释义 *</label>
+              <input id="meaningInput" required maxlength="40" placeholder="例如：图书馆" />
+            </div>
+            <div class="field">
+              <label for="phoneticInput">音标（选填）</label>
+              <input id="phoneticInput" maxlength="60" placeholder="例如：/ˈlaɪbrəri/" />
+            </div>
+            <div class="field">
+              <label for="sentenceInputManage">例句（选填）</label>
+              <input id="sentenceInputManage" maxlength="160" placeholder="例如：I read books in the ____." />
+            </div>
+            <div class="field full">
+              <button class="btn btn-primary" type="submit">添加到当前单元</button>
+            </div>
+          </div>
+        </form>
+
         <div class="word-list" id="previewList"></div>
       </section>
     </main>
@@ -326,7 +380,7 @@
   </div>
 
   <script>
-    const units = {
+    const DEFAULT_UNITS = {
       "Unit 1 校园生活": [
         {word:"school", meaning:"学校", phonetic:"/skuːl/", sentence:"I go to ____ every day."},
         {word:"teacher", meaning:"老师", phonetic:"/ˈtiːtʃə(r)/", sentence:"My English ____ is kind."},
@@ -365,6 +419,25 @@
       ]
     };
 
+    const VOCAB_KEY = "wordPlanetVocabularyV2";
+    function cloneDefaultUnits(){
+      return JSON.parse(JSON.stringify(DEFAULT_UNITS));
+    }
+    function loadVocabulary(){
+      try{
+        const saved=JSON.parse(localStorage.getItem(VOCAB_KEY));
+        if(saved && typeof saved==="object" && Object.keys(saved).length){
+          const valid=Object.values(saved).every(list=>Array.isArray(list));
+          if(valid)return saved;
+        }
+      }catch(e){}
+      return cloneDefaultUnits();
+    }
+    function saveVocabulary(){
+      localStorage.setItem(VOCAB_KEY,JSON.stringify(units));
+    }
+    let units=loadVocabulary();
+
     const state = {
       mode:null, questions:[], index:0, score:0, correct:0, answered:false,
       selectedLetters:[], lastMode:"meaning", reviewOnly:false
@@ -394,11 +467,19 @@
       saveProgress();
     }
 
-    function init(){
+    function populateUnitSelect(preferredName=null){
       const select=document.getElementById("unitSelect");
-      Object.keys(units).forEach((name,i)=>{
-        const op=document.createElement("option");op.value=name;op.textContent=name;select.appendChild(op);
+      const previous=preferredName||select.value;
+      select.innerHTML="";
+      Object.keys(units).forEach(name=>{
+        const op=document.createElement("option");
+        op.value=name;op.textContent=name;select.appendChild(op);
       });
+      if(previous && units[previous])select.value=previous;
+    }
+
+    function init(){
+      populateUnitSelect();
       updateStreak();renderUnitInfo();refreshStats();
     }
 
@@ -412,15 +493,91 @@
       document.getElementById("streakTop").textContent=progressData.streak||1;
     }
 
+    function escapeHtml(value){
+      return String(value??"").replace(/[&<>"']/g,ch=>({
+        "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+      })[ch]);
+    }
+
+    function inlineValue(value){
+      return encodeURIComponent(String(value??"")).replace(/'/g,"%27");
+    }
+
     function renderUnitInfo(){
       const name=document.getElementById("unitSelect").value||Object.keys(units)[0];
-      const list=units[name];
+      const list=units[name]||[];
       document.getElementById("unitInfo").textContent=`${name} · 共 ${list.length} 个词`;
-      document.getElementById("previewList").innerHTML=list.map(item=>`
+      const preview=document.getElementById("previewList");
+      if(!list.length){
+        preview.innerHTML=`<div class="empty" style="grid-column:1/-1">当前单元暂无单词，请先在上方添加。</div>`;
+        return;
+      }
+      preview.innerHTML=list.map((item,index)=>`
         <div class="word-item">
-          <div><b>${item.word}</b><small>${item.phonetic}</small></div>
-          <span>${item.meaning}</span>
+          <div class="word-main"><b>${escapeHtml(item.word)}</b><small>${escapeHtml(item.phonetic||"暂无音标")}</small></div>
+          <div class="word-side">
+            <span>${escapeHtml(item.meaning)}</span>
+            <button class="delete-word" type="button" onclick="deleteWord(${index})">删除</button>
+          </div>
         </div>`).join("");
+    }
+
+    function normalizeSentence(sentence,word){
+      let result=sentence.trim();
+      if(!result)return "This is ____.";
+      if(result.includes("____"))return result;
+      const escaped=word.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+      const matcher=new RegExp(`\\b${escaped}\\b`,"i");
+      if(matcher.test(result))return result.replace(matcher,"____");
+      return `${result} ____.`;
+    }
+
+    function addWord(event){
+      event.preventDefault();
+      const unitName=document.getElementById("unitSelect").value;
+      const word=document.getElementById("wordInput").value.trim();
+      const meaning=document.getElementById("meaningInput").value.trim();
+      const phonetic=document.getElementById("phoneticInput").value.trim();
+      const sentence=normalizeSentence(document.getElementById("sentenceInputManage").value,word);
+      if(!unitName||!word||!meaning)return;
+      if(!/^[A-Za-z][A-Za-z' -]*$/.test(word)){
+        alert("英文单词仅支持英文字母、空格、连字符和撇号。");
+        return;
+      }
+      const duplicate=(units[unitName]||[]).some(item=>item.word.toLowerCase()===word.toLowerCase());
+      if(duplicate){
+        alert("当前单元已经存在这个单词。");
+        return;
+      }
+      units[unitName].push({word,meaning,phonetic,sentence});
+      saveVocabulary();
+      event.target.reset();
+      renderUnitInfo();
+      alert(`已将 ${word} 添加到 ${unitName}。`);
+    }
+
+    function deleteWord(index){
+      const unitName=document.getElementById("unitSelect").value;
+      const item=units[unitName]?.[index];
+      if(!item)return;
+      if(!confirm(`确定从 ${unitName} 删除“${item.word}”吗？`))return;
+      units[unitName].splice(index,1);
+      if(!allWords().some(word=>word.word.toLowerCase()===item.word.toLowerCase())){
+        delete progressData.wrong[item.word];
+        saveProgress();
+      }
+      saveVocabulary();
+      renderUnitInfo();
+      refreshStats();
+    }
+
+    function restoreDefaultVocabulary(){
+      if(!confirm("确定恢复默认词库吗？你新增或删除的单词将被清除。"))return;
+      const current=document.getElementById("unitSelect").value;
+      units=cloneDefaultUnits();
+      saveVocabulary();
+      populateUnitSelect(current);
+      renderUnitInfo();
     }
 
     function shuffle(arr){return [...arr].sort(()=>Math.random()-.5)}
@@ -435,6 +592,11 @@
       state.index=0;state.score=0;state.correct=0;state.answered=false;state.selectedLetters=[];
       state.reviewOnly=!!customWords;
       const pool=customWords&&customWords.length?customWords:getSelectedUnitWords();
+      if(!pool||!pool.length){
+        alert("当前单元没有可练习的单词，请先添加单词。");
+        showHome();
+        return;
+      }
       let qs=[];
       while(qs.length<10){
         qs.push(...shuffle(pool));
@@ -470,34 +632,34 @@
         const options=shuffle([item.meaning,...distractors]);
         area.innerHTML=`
           <small>选择正确的中文意思</small>
-          <div class="word">${item.word}</div>
-          <div class="phonetic">${item.phonetic}</div>
-          <button class="speak" onclick="speakWord('${item.word}')">🔊 听发音</button>
+          <div class="word">${escapeHtml(item.word)}</div>
+          <div class="phonetic">${escapeHtml(item.phonetic||"")}</div>
+          <button class="speak" onclick="speakWord(decodeURIComponent('${inlineValue(item.word)}'))">🔊 听发音</button>
           <div class="options">
-            ${options.map(o=>`<button class="option" onclick="answerMeaning(this,'${escapeJs(o)}','${escapeJs(item.meaning)}')">${o}</button>`).join("")}
+            ${options.map(o=>`<button class="option" onclick="answerMeaning(this,decodeURIComponent('${inlineValue(o)}'),decodeURIComponent('${inlineValue(item.meaning)}'))">${escapeHtml(o)}</button>`).join("")}
           </div>`;
       }else if(state.mode==="spelling"){
         const letters=shuffle(item.word.split(""));
         area.innerHTML=`
           <small>根据中文意思拼出正确单词</small>
-          <div class="word" style="font-size:34px">${item.meaning}</div>
-          <div class="phonetic">${item.phonetic}</div>
+          <div class="word" style="font-size:34px">${escapeHtml(item.meaning)}</div>
+          <div class="phonetic">${escapeHtml(item.phonetic||"")}</div>
           <div class="answer-box" id="answerBox">点击下方字母</div>
           <div class="letters">
-            ${letters.map((l,i)=>`<button class="letter" id="letter${i}" onclick="pickLetter(${i},'${l}')">${l}</button>`).join("")}
+            ${letters.map((l,i)=>`<button class="letter" id="letter${i}" onclick="pickLetter(${i},decodeURIComponent('${inlineValue(l)}'))">${escapeHtml(l)}</button>`).join("")}
           </div>`;
         document.getElementById("gameActions").innerHTML=`
           <button class="btn btn-soft" onclick="clearLetters()">清空</button>
           <button class="btn btn-primary" onclick="submitSpelling()">提交答案</button>`;
       }else{
-        const display=item.sentence.replace("____","<b style='color:var(--primary)'>______</b>");
+        const display=escapeHtml(item.sentence||"This is ____.").replace("____","<b style='color:var(--primary)'>______</b>");
         area.innerHTML=`
           <small>根据中文提示完成句子</small>
-          <div class="word" style="font-size:32px">${item.meaning}</div>
+          <div class="word" style="font-size:32px">${escapeHtml(item.meaning)}</div>
           <div class="sentence">${display}</div>
           <input class="sentence-input" id="sentenceInput" placeholder="输入英文单词" autocomplete="off"
             onkeydown="if(event.key==='Enter')submitSentence()" />
-          <button class="speak" style="margin-top:14px" onclick="speakWord('${item.word}')">🔊 听目标词发音</button>`;
+          <button class="speak" style="margin-top:14px" onclick="speakWord(decodeURIComponent('${inlineValue(item.word)}'))">🔊 听目标词发音</button>`;
         document.getElementById("gameActions").innerHTML=`<button class="btn btn-primary" onclick="submitSentence()">提交答案</button>`;
         setTimeout(()=>document.getElementById("sentenceInput")?.focus(),50);
       }
@@ -562,7 +724,7 @@
         progressData.wrong[item.word]={
           item,wrongCount:(progressData.wrong[item.word]?.wrongCount||0)+1,hits:0,lastWrong:todayKey()
         };
-        document.getElementById("feedbackArea").innerHTML=`<div class="feedback no">正确答案：${item.word}（${item.meaning}）</div>`;
+        document.getElementById("feedbackArea").innerHTML=`<div class="feedback no">正确答案：${escapeHtml(item.word)}（${escapeHtml(item.meaning)}）</div>`;
       }
       progressData.lastStudy=todayKey();
       saveProgress();refreshStats();
@@ -609,7 +771,7 @@
           <div class="word-list">
             ${items.sort((a,b)=>(b.wrongCount||0)-(a.wrongCount||0)).map(x=>`
               <div class="word-item">
-                <div><b>${x.item.word}</b><small>${x.item.phonetic} · ${x.item.meaning}</small></div>
+                <div><b>${escapeHtml(x.item.word)}</b><small>${escapeHtml(x.item.phonetic||"")} · ${escapeHtml(x.item.meaning)}</small></div>
                 <span class="badge">错 ${x.wrongCount||1} 次</span>
               </div>`).join("")}
           </div>
